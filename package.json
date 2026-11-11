@@ -1,0 +1,56 @@
+{
+  "name": "kinematic-css",
+  "version": "1.0.0",
+  "description": "Mechanical CSS & DOM Layout Physics Debugger — models Flex/Grid spring tension, W3C stacking context isolation traps, overflow bleed culprits, and subpixel quantization drift.",
+  "keywords": [
+    "css",
+    "layout",
+    "debugger",
+    "devtools",
+    "flexbox",
+    "grid",
+    "stacking-context",
+    "z-index",
+    "overflow",
+    "typescript"
+  ],
+  "license": "MIT",
+  "author": "acus9345",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "kinematic-css": "dist/cli/index.js",
+    "kinematic": "dist/cli/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.mjs && tsc --emitDeclarationOnly --declaration --sourceMap false",
+    "test": "node scripts/test-runner.mjs",
+    "start": "node dist/cli/index.js serve",
+    "analyze:demo": "node dist/cli/index.js analyze --fixture flex-starvation",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.20.0",
+    "@babel/preset-typescript": "^7.20.0",
+    "@types/node": "^18.19.0",
+    "typescript": "^5.4.0"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/acus9345/kinematic-css.git"
+  },
+  "homepage": "https://github.com/acus9345/kinematic-css#readme",
+  "bugs": {
+    "url": "https://github.com/acus9345/kinematic-css/issues"
+  }
+}

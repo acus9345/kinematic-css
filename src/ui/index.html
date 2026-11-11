@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KINEMATIC-CSS // Mechanical Layout & Stacking Dissector</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <!-- TOP SYSTEM COMMAND BAR -->
+  <header class="sys-topbar">
+    <div class="sys-brand">
+      <span class="sys-led" id="status-led"></span>
+      <span class="sys-title">KINEMATIC-CSS</span>
+      <span class="sys-sub">LAYOUT PHYSICS DISSECTOR v1.0</span>
+    </div>
+
+    <div class="sys-controls">
+      <label class="ctrl-group">
+        <span class="ctrl-label">FIXTURE</span>
+        <select id="fixture-select" class="ctrl-select"></select>
+      </label>
+
+      <div class="ctrl-divider"></div>
+
+      <label class="ctrl-group">
+        <span class="ctrl-label">VIEWPORT</span>
+        <input id="vp-width" type="number" class="ctrl-num" value="960" min="240" max="3840" step="10" />
+        <span class="ctrl-sep">×</span>
+        <input id="vp-height" type="number" class="ctrl-num" value="600" min="200" max="2160" step="10" />
+        <span class="ctrl-label">DPR</span>
+        <select id="vp-dpr" class="ctrl-select-sm">
+          <option value="1">1.0x</option>
+          <option value="1.5">1.5x</option>
+          <option value="2">2.0x</option>
+        </select>
+      </label>
+
+      <div class="ctrl-divider"></div>
+
+      <div class="ctrl-toggles" role="group" aria-label="Blueprint Overlay Layers">
+        <label class="layer-chk"><input type="checkbox" id="chk-vectors" checked /><span>VECTORS</span></label>
+        <label class="layer-chk"><input type="checkbox" id="chk-springs" checked /><span>SPRINGS</span></label>
+        <label class="layer-chk"><input type="checkbox" id="chk-basis" checked /><span>BASIS GHOST</span></label>
+        <label class="layer-chk"><input type="checkbox" id="chk-bleed" checked /><span>BLEED HATCH</span></label>
+        <label class="layer-chk"><input type="checkbox" id="chk-subpx" checked /><span>SUBPX</span></label>
+      </div>
+    </div>
+
+    <div class="sys-actions">
+      <button id="btn-resolve" class="sys-btn">SOLVE [CTRL+ENTER]</button>
+      <button id="btn-autopatch" class="sys-btn sys-btn-warn">PATCH ALL FAULTS</button>
+      <button id="btn-export" class="sys-btn">EXPORT JSON</button>
+    </div>
+  </header>
+
+  <!-- TELEMETRY KPI STRIP -->
+  <section class="kpi-strip">
+    <div class="kpi-cell">
+      <span class="kpi-key">HEALTH INDEX</span>
+      <span class="kpi-val" id="kpi-health">100/100</span>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-key">DOM NODES</span>
+      <span class="kpi-val" id="kpi-nodes">0</span>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-key">STACKING PLANES</span>
+      <span class="kpi-val" id="kpi-stacking">0</span>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-key">MAX STRESS (σ)</span>
+      <span class="kpi-val" id="kpi-max-stress">0%</span>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-key">MEAN STRESS (σ̄)</span>
+      <span class="kpi-val" id="kpi-mean-stress">0.0%</span>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-key">CRITICAL FAULTS</span>
+      <span class="kpi-val kpi-crit" id="kpi-crit">0</span>
+    </div>
+    <div class="kpi-cell">
+      <span class="kpi-key">WARNINGS</span>
+      <span class="kpi-val kpi-warn" id="kpi-warn">0</span>
+    </div>
+    <div class="kpi-cell kpi-cell-wide">
+      <span class="kpi-key">ACTIVE SCENE</span>
+      <span class="kpi-val kpi-mono-clip" id="kpi-scene-desc">—</span>
+    </div>
+  </section>
+
+  <!-- MAIN WORKSPACE GRID -->
+  <main class="workbench-grid">
+    <!-- UPPER LEFT: 2D CAD BLUEPRINT & 3D STACKING TREE -->
+    <section class="pane pane-blueprint">
+      <div class="pane-header">
+        <div class="pane-tabs">
+          <button class="pane-tab active" data-view="blueprint">[01A] 2D MECHANICAL BLUEPRINT</button>
+          <button class="pane-tab" data-view="stacking">[01B] Z-AXIS STACKING ISOLATION TREE</button>
+        </div>
+        <div class="pane-toolbar">
+          <span class="legend-item"><i class="leg-box leg-solved"></i>SOLVED</span>
+          <span class="legend-item"><i class="leg-box leg-basis"></i>BASIS</span>
+          <span class="legend-item"><i class="leg-box leg-tensile"></i>TENSILE (+F)</span>
+          <span class="legend-item"><i class="leg-box leg-compress"></i>COMPRESS (-F)</span>
+          <span class="legend-item"><i class="leg-box leg-fault"></i>BLEED / LOCK</span>
+          <select id="zoom-select" class="ctrl-select-sm" aria-label="Blueprint Zoom">
+            <option value="0.75">75%</option>
+            <option value="0.9" selected>90%</option>
+            <option value="1">100%</option>
+            <option value="1.25">125%</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- 2D CAD SVG VIEWPORT -->
+      <div id="view-blueprint" class="blueprint-stage">
+        <svg id="blueprint-svg" xmlns="http://www.w3.org/2000/svg"></svg>
+      </div>
+
+      <!-- Z-AXIS STACKING ISOLATION TREE VIEW -->
+      <div id="view-stacking" class="stacking-stage hidden">
+        <div id="stacking-tree-container" class="stacking-list"></div>
+      </div>
+    </section>
+
+    <!-- UPPER RIGHT: NODE MECHANICAL TELEMETRY & LIVE HTML/CSS SOURCE MUTATOR -->
+    <aside class="pane pane-sidebar">
+      <div class="pane-header">
+        <div class="pane-tabs">
+          <button class="pane-tab active" data-side="inspector">[02A] NODE TELEMETRY</button>
+          <button class="pane-tab" data-side="mutator">[02B] HTML/CSS BUFFER</button>
+          <button class="pane-tab" data-side="anomalies">[02C] FAULT PATCHES (<span id="tab-fault-count">0</span>)</button>
+        </div>
+      </div>
+
+      <!-- TAB 2A: SELECTED NODE INSPECTOR -->
+      <div id="side-inspector" class="side-body">
+        <div id="node-inspector-content" class="inspector-grid"></div>
+      </div>
+
+      <!-- TAB 2B: LIVE SOURCE MUTATOR -->
+      <div id="side-mutator" class="side-body hidden">
+        <div class="mutator-bar">
+          <span class="mono-dim">EDIT &lt;style&gt; OR DOM NODES BELOW AND PRESS SOLVE</span>
+          <button id="btn-reset-fixture" class="sys-btn-xs">RESET BUFFER</button>
+        </div>
+        <textarea id="html-buffer" class="code-editor" spellcheck="false"></textarea>
+      </div>
+
+      <!-- TAB 2C: FAULT LIST & ONE-CLICK REMEDIATION -->
+      <div id="side-anomalies" class="side-body hidden">
+        <div id="anomaly-cards-container" class="anomaly-list"></div>
+      </div>
+    </aside>
+
+    <!-- LOWER FULL-WIDTH: WIRESHARK-STYLE DOM PACKET & CONSTRAINT DISSECTOR TABLE -->
+    <section class="pane pane-dissector">
+      <div class="pane-header">
+        <div class="dissector-title-group">
+          <span class="pane-heading">[03] DOM FRAME &amp; CONSTRAINT DISSECTOR TABLE</span>
+          <input
+            type="text"
+            id="dissector-filter"
+            class="dissector-search"
+            placeholder="Filter nodes (e.g. starv, #breadcrumb, z-trap, compressive, >50%)..."
+          />
+        </div>
+        <div class="dissector-meta">
+          <span id="dissector-count" class="mono-dim">0 ROWS</span>
+        </div>
+      </div>
+
+      <div class="table-scroll">
+        <table class="dissector-table">
+          <thead>
+            <tr>
+              <th class="col-id">ID</th>
+              <th class="col-sel">NODE SELECTOR</th>
+              <th class="col-mode">DISPLAY / POS</th>
+              <th class="col-box num">SOLVED BOX (X, Y, W×H)</th>
+              <th class="col-basis num">BASIS → SOLVED (Δ)</th>
+              <th class="col-strain num">STRAIN (ε)</th>
+              <th class="col-force num">FORCE (lu)</th>
+              <th class="col-regime">REGIME</th>
+              <th class="col-stress num">STRESS (σ)</th>
+              <th class="col-zctx">Z-CTX (EFF/DECL)</th>
+              <th class="col-subpx num">SUBPX Δ</th>
+              <th class="col-faults">ACTIVE FAULT CODES</th>
+            </tr>
+          </thead>
+          <tbody id="dissector-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
