@@ -11,7 +11,7 @@ interface ParsedElement {
   tagName: string;
   attrId: string;
   classes: string[];
-  inlineStyle: Record<string, string>;
+  inlineStyle: StyleDeclarations;
   text: string;
   parentId: string | null;
   childIds: string[];
@@ -19,8 +19,14 @@ interface ParsedElement {
 
 interface CssRule {
   selector: string;
-  declarations: Record<string, string>;
+  declarations: StyleDeclarations;
   specificity: number;
+}
+
+/** Declarations of one rule or style attribute; `!important` ones are kept apart for the cascade. */
+interface StyleDeclarations {
+  normal: Record<string, string>;
+  important: Record<string, string>;
 }
 
 export interface SolveHtmlOptions {
@@ -50,7 +56,7 @@ export function solveHtmlLayout(
   const scrollbarWidth = options.hasVerticalScrollbar === false ? 0 : 16;
   const rootClientWidth = viewportWidth - scrollbarWidth;
 
-  const styleRules = extractCssRules(html);
+  const styleRules = extractCssRules(html, viewportWidth, viewportHeight);
   const bodyHtml = extractBodyMarkup(html);
   const parsedElements = parseHtmlTree(bodyHtml);
 
@@ -107,7 +113,7 @@ export function solveHtmlLayout(
         continue;
       }
       if (isFlex && isRow) {
-        const cEffMin = cSt.minWidth === '0' || cSt.minWidth === '0px' ? 0 : cMinW;
+        const cEffMin = hasZeroAutoMinimum(cSt) ? 0 : cMinW;
         childMinW += cEffMin;
         childPrefW += cPrefW;
         childMinH = Math.max(childMinH, cMinH);
@@ -207,7 +213,13 @@ export function solveHtmlLayout(
     if ((display === 'flex' || display === 'inline-flex') && flowChildren.length > 0) {
       const isRow = st.flexDirection === 'row' || st.flexDirection === 'row-reverse';
       const gap = isRow ? st.columnGap || st.gap || 0 : st.rowGap || st.gap || 0;
-      const totalGaps = Math.max(0, flowChildren.length - 1) * gap;
+      // Item margins take main-axis space that flexing cannot use, just like gaps.
+      const totalGaps =
+        Math.max(0, flowChildren.length - 1) * gap +
+        flowChildren.reduce((acc, child) => {
+          const { margin } = styleMap.get(child.id)!;
+          return acc + margin.left + margin.right;
+        }, 0);
 
       if (isRow) {
         // W3C CSS Flexible Box Layout §9.7 Resolving Flexible Lengths:
@@ -219,7 +231,7 @@ export function solveHtmlLayout(
           const basis = resolveFlexItemBasis(cst.flexBasis, cst.width, prefW, contentW);
           const explicitMin = parsePixelLength(cst.minWidth);
           const minLock =
-            cst.minWidth === '0' || cst.minWidth === '0px'
+            hasZeroAutoMinimum(cst)
               ? 0
               : explicitMin !== null
               ? explicitMin
@@ -375,7 +387,7 @@ export function solveHtmlLayout(
           const ch = flowChildren[i];
           const cst = styleMap.get(ch.id)!;
           const chMinLock =
-            cst.minWidth === '0' || cst.minWidth === '0px'
+            hasZeroAutoMinimum(cst)
               ? 0
               : intrinsicMinW.get(ch.id) ?? 0;
           if (td.unit === 'fr' && !td.isMinMaxZero && chMinLock > colIntrinsicMin) {
@@ -534,9 +546,22 @@ export function applyCssPatchToHtml(html: string, patch: CssPatchSuggestion): st
   const ruleBlock = `\n/* [kinematic-css patch: ${patch.anomalyId}] */\n${patch.targetSelector} {\n${declLines}\n}\n`;
 
   if (/<\/style>/i.test(html)) {
-    return html.replace(/<\/style>/i, `${ruleBlock}</style>`);
+    return html.replace(/<\/style>/i, () => `${ruleBlock}</style>`);
   }
   return `<style>${ruleBlock}</style>\n${html}`;
+}
+
+/** A flex or grid item may shrink to 0 with min-width:0, or with min-width:auto when it clips or scrolls. */
+function hasZeroAutoMinimum(st: ComputedStyleSnapshot): boolean {
+  return (
+    st.minWidth === '0' ||
+    st.minWidth === '0px' ||
+    (st.minWidth === 'auto' && isScrollContainer(st.overflowX))
+  );
+}
+
+export function isScrollContainer(overflow: string): boolean {
+  return overflow === 'hidden' || overflow === 'auto' || overflow === 'scroll';
 }
 
 function resolveBoxWidth(
@@ -611,7 +636,8 @@ function parseGridTracks(
     return [{ value: 1, unit: 'fr', isMinMaxZero: false }];
   }
 
-  const expanded = norm.replace(/repeat\(\s*(\d+)\s*,\s*([^)]+)\)/gi, (_, countStr, trackPart) => {
+  // The track part may hold one nested function, as in repeat(3, minmax(0, 1fr))
+  const expanded = norm.replace(/repeat\(\s*(\d+)\s*,\s*((?:[^()]|\([^()]*\))+)\)/gi, (_, countStr, trackPart) => {
     const count = Math.min(12, Math.max(1, parseInt(countStr, 10)));
     return Array(count).fill(trackPart.trim()).join(' ');
   });
@@ -666,7 +692,7 @@ function parseGridTracks(
   });
 }
 
-function extractCssRules(html: string): CssRule[] {
+function extractCssRules(html: string, viewportWidth: number, viewportHeight: number): CssRule[] {
   const rules: CssRule[] = [];
   const styleBlocks = html.match(/<style[^>]*>([\s\S]*?)<\/style>/gi) || [];
 
@@ -675,34 +701,82 @@ function extractCssRules(html: string): CssRule[] {
       .replace(/<style[^>]*>/i, '')
       .replace(/<\/style>/i, '')
       .replace(/\/\*[\s\S]*?\*\//g, '');
-
-    const ruleMatches = cssText.match(/([^{]+)\{([^}]*)\}/g) || [];
-    for (const rm of ruleMatches) {
-      const braceIdx = rm.indexOf('{');
-      const selectorGroup = rm.slice(0, braceIdx).trim();
-      const body = rm.slice(braceIdx + 1, -1).trim();
-      const decls = parseStyleDeclarations(body);
-
-      for (const sel of selectorGroup
-        .split(',')
-        .map((s) => s.trim())
-        .filter(Boolean)) {
-        rules.push({
-          selector: sel,
-          declarations: decls,
-          specificity: computeSpecificity(sel)
-        });
-      }
-    }
+    collectCssRules(cssText, viewportWidth, viewportHeight, rules);
   }
   return rules;
+}
+
+function collectCssRules(
+  cssText: string,
+  viewportWidth: number,
+  viewportHeight: number,
+  rules: CssRule[]
+): void {
+  let pos = 0;
+  while (pos < cssText.length) {
+    const open = cssText.indexOf('{', pos);
+    if (open === -1) return;
+    let close = open + 1;
+    for (let depth = 1; close < cssText.length && depth > 0; close++) {
+      if (cssText[close] === '{') depth++;
+      else if (cssText[close] === '}') depth--;
+    }
+    // Statements without a block (@import ...;) may come before the selector.
+    const prelude = cssText.slice(pos, open).split(';').pop()!.trim();
+    const body = cssText.slice(open + 1, close - 1);
+    pos = close;
+
+    if (prelude.startsWith('@')) {
+      const media = prelude.match(/^@media\b([\s\S]*)/i);
+      if (media ? mediaQueryMatches(media[1], viewportWidth, viewportHeight) : /^@(supports|layer)\b/i.test(prelude)) {
+        collectCssRules(body, viewportWidth, viewportHeight, rules);
+      }
+      continue;
+    }
+
+    // Nested rules are not supported: drop them so their declarations don't land on the parent.
+    const decls = parseStyleDeclarations(body.replace(/[^;{}]*\{[^{}]*\}/g, ''));
+    for (const sel of prelude
+      .split(',')
+      .map((part) => part.trim())
+      .filter(Boolean)) {
+      rules.push({
+        selector: sel,
+        declarations: decls,
+        specificity: computeSpecificity(sel)
+      });
+    }
+  }
+}
+
+/** Evaluates media types and min/max width and height. Features it does not know count as not matching. */
+function mediaQueryMatches(query: string, viewportWidth: number, viewportHeight: number): boolean {
+  return query.split(',').some((alternative) =>
+    alternative
+      .trim()
+      .toLowerCase()
+      .split(/\s+and\s+/)
+      .every((part) => {
+        if (/^(only\s+)?(screen|all)$/.test(part)) return true;
+        // (min-width: 600px) and (width >= 600px)
+        const feature =
+          part.match(/^\(\s*(min|max)-(width|height)\s*:\s*(\d*\.?\d+)(px|r?em)\s*\)$/) ??
+          part.match(/^\(\s*(?=(?:width|height)\s*([<>]=?))(width|height)\s*[<>]=?\s*(\d*\.?\d+)(px|r?em)\s*\)$/);
+        if (!feature) return false;
+        const limit = parseFloat(feature[3]) * (feature[4] === 'px' ? 1 : 16);
+        const actual = feature[2] === 'width' ? viewportWidth : viewportHeight;
+        if (actual === limit) return !/^[<>]$/.test(feature[1]);
+        return feature[1] === 'min' || feature[1][0] === '>' ? actual > limit : actual < limit;
+      })
+  );
 }
 
 function extractBodyMarkup(html: string): string {
   const withoutStyles = html
     .replace(/<style[^>]*>[\s\S]*?<\/style>/gi, '')
     .replace(/<script[^>]*>[\s\S]*?<\/script>/gi, '')
-    .replace(/<!--[\s\S]*?-->/g, '');
+    .replace(/<!--[\s\S]*?-->/g, '')
+    .replace(/<!doctype[^>]*>/i, '');
   const bodyMatch = withoutStyles.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
   return (bodyMatch ? bodyMatch[1] : withoutStyles).trim();
 }
@@ -710,14 +784,16 @@ function extractBodyMarkup(html: string): string {
 function parseHtmlTree(markup: string): ParsedElement[] {
   const elements: ParsedElement[] = [];
   const stack: ParsedElement[] = [];
-  const voidTags = new Set(['img', 'input', 'br', 'hr', 'meta', 'link']);
+  const voidTags = new Set([
+    'area', 'base', 'br', 'col', 'embed', 'hr', 'img', 'input', 'link', 'meta', 'source', 'track', 'wbr'
+  ]);
 
   const rootEl: ParsedElement = {
     id: 'node-0',
     tagName: 'body',
     attrId: 'root-viewport',
     classes: ['viewport-root'],
-    inlineStyle: { margin: '0px', padding: '0px', width: '100%' },
+    inlineStyle: { normal: { margin: '0px', padding: '0px', width: '100%' }, important: {} },
     text: '',
     parentId: null,
     childIds: []
@@ -725,7 +801,7 @@ function parseHtmlTree(markup: string): ParsedElement[] {
   elements.push(rootEl);
   stack.push(rootEl);
 
-  const tokenRegex = /<\/?([a-zA-Z0-9-]+)([^>]*)>|([^<]+)/g;
+  const tokenRegex = /<\/?([a-zA-Z0-9-]+)((?:"[^"]*"|'[^']*'|[^'">])*)>|([^<]+)/g;
   let match: RegExpExecArray | null;
   let seq = 1;
 
@@ -745,24 +821,24 @@ function parseHtmlTree(markup: string): ParsedElement[] {
     }
 
     if (fullToken.startsWith('</')) {
-      if (stack.length > 1) {
-        stack.pop();
-      }
+      // Close up to the matching open tag, so <li> or <p> without an end tag stay inside their
+      // parent, and ignore an end tag that matches nothing.
+      let openIdx = stack.length - 1;
+      while (openIdx > 0 && stack[openIdx].tagName !== tag) openIdx--;
+      if (openIdx > 0) stack.length = openIdx;
       continue;
     }
 
-    const idMatch = attrStr.match(/\bid\s*=\s*["']([^"']+)["']/i);
-    const classMatch = attrStr.match(/\bclass\s*=\s*["']([^"']+)["']/i);
-    const styleMatch = attrStr.match(/\bstyle\s*=\s*["']([^"']+)["']/i);
+    const attrs = parseAttributes(attrStr);
 
     const parent = stack[stack.length - 1] || null;
     const nodeId = `node-${seq++}`;
     const el: ParsedElement = {
       id: nodeId,
       tagName: tag,
-      attrId: idMatch ? idMatch[1].trim() : '',
-      classes: classMatch ? classMatch[1].trim().split(/\s+/).filter(Boolean) : [],
-      inlineStyle: styleMatch ? parseStyleDeclarations(styleMatch[1]) : {},
+      attrId: (attrs['id'] ?? '').trim(),
+      classes: (attrs['class'] ?? '').trim().split(/\s+/).filter(Boolean),
+      inlineStyle: parseStyleDeclarations(attrs['style'] ?? ''),
       text: '',
       parentId: parent ? parent.id : null,
       childIds: []
@@ -782,44 +858,63 @@ function parseHtmlTree(markup: string): ParsedElement[] {
   return elements;
 }
 
-function parseStyleDeclarations(raw: string): Record<string, string> {
+function parseAttributes(raw: string): Record<string, string> {
   const out: Record<string, string> = {};
+  const attrRegex = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+  let m: RegExpExecArray | null;
+  while ((m = attrRegex.exec(raw)) !== null) {
+    const name = m[1].toLowerCase();
+    if (!(name in out)) out[name] = m[2] ?? m[3] ?? m[4] ?? '';
+  }
+  return out;
+}
+
+function parseStyleDeclarations(raw: string): StyleDeclarations {
+  const out: StyleDeclarations = { normal: {}, important: {} };
   for (const part of raw.split(';')) {
     const colonIdx = part.indexOf(':');
     if (colonIdx === -1) continue;
     const prop = part.slice(0, colonIdx).trim().toLowerCase();
-    const val = part.slice(colonIdx + 1).replace(/!important/gi, '').trim();
+    const rawVal = part.slice(colonIdx + 1);
+    const val = rawVal
+      .replace(/!\s*important/gi, '')
+      // The solver works in pixels: resolve font-relative lengths at the default 16px font size.
+      .replace(/(^|[\s(,])(-?\d*\.?\d+)r?em(?![\w%-])/gi, (_, lead, n) => `${lead}${Number(n) * 16}px`)
+      .trim();
     if (prop && val) {
-      out[prop] = val;
+      (/!\s*important/i.test(rawVal) ? out.important : out.normal)[prop] = val;
     }
   }
   return out;
 }
 
+const CSS_IDENT = '(?:[\\w\\u0080-\\uffff-]|\\\\.)+';
+
 function computeSpecificity(selector: string): number {
-  const ids = (selector.match(/#[a-zA-Z0-9_-]+/g) || []).length;
-  const classes = (selector.match(/\.[a-zA-Z0-9_-]+/g) || []).length;
-  const tags = (selector.match(/(?:^|\s)[a-zA-Z0-9]+/g) || []).length;
-  return ids * 100 + classes * 10 + tags;
+  const count = (pattern: string): number => (selector.match(new RegExp(pattern, 'g')) || []).length;
+  return (
+    count(`#${CSS_IDENT}`) * 100 +
+    count(`\\.${CSS_IDENT}`) * 10 +
+    count(`(?:^|[\\s>+~])[a-zA-Z]`)
+  );
 }
 
+/**
+ * Matches one compound selector (tag, id and classes). Pseudo-classes, pseudo-elements and attribute
+ * selectors match nothing: a static analysis has no hover state, and ::before is not the element itself.
+ */
 function matchesSingleSelector(el: ParsedElement, singleSel: string): boolean {
-  const s = singleSel.trim();
-  if (!s || s === '*') return true;
-
-  const idMatch = s.match(/#([a-zA-Z0-9_-]+)/);
-  if (idMatch && el.attrId !== idMatch[1]) return false;
-
-  const classMatches = s.match(/\.[a-zA-Z0-9_-]+/g) || [];
-  for (const cm of classMatches) {
-    const cname = cm.slice(1);
-    if (!el.classes.includes(cname)) return false;
-  }
-
-  const tagMatch = s.match(/^([a-zA-Z0-9-]+)/);
-  if (tagMatch && el.tagName !== tagMatch[1].toLowerCase()) return false;
-
-  return true;
+  if (singleSel === '*') return true;
+  const compound = new RegExp(`^(\\*|[a-zA-Z][\\w-]*)?((?:[.#]${CSS_IDENT})*)$`).exec(singleSel);
+  if (!compound || !singleSel) return false;
+  if (compound[1] && compound[1] !== '*' && el.tagName !== compound[1].toLowerCase()) return false;
+  return (compound[2].match(new RegExp(`[.#]${CSS_IDENT}`, 'g')) || []).every((part) => {
+    const name = part
+      .slice(1)
+      .replace(/\\3(\d) /g, '$1')
+      .replace(/\\(.)/g, '$1');
+    return part[0] === '#' ? el.attrId === name : el.classes.includes(name);
+  });
 }
 
 function matchesSelectorChain(
@@ -827,27 +922,33 @@ function matchesSelectorChain(
   allElements: ParsedElement[],
   selector: string
 ): boolean {
-  const parts = selector.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return false;
-  if (!matchesSingleSelector(el, parts[parts.length - 1])) return false;
-  if (parts.length === 1) return true;
-
+  // ["nav", ">", "ul", " ", "li"]: compounds with the combinator between them
+  const parts = selector
+    .trim()
+    .replace(/\\3\d /g, (escape) => escape.replace(' ', '\u0000'))
+    .replace(/\s*([>+~])\s*/g, '$1')
+    .split(/([>+~]|\s+)/)
+    .map((part) => part.replace(/\u0000/g, ' '));
   const elMap = new Map(allElements.map((item) => [item.id, item]));
-  let current: ParsedElement | undefined = el;
-  for (let i = parts.length - 2; i >= 0; i--) {
-    const targetPart = parts[i];
-    let found = false;
-    while (current && current.parentId) {
-      const parent = elMap.get(current.parentId);
-      current = parent;
-      if (parent && matchesSingleSelector(parent, targetPart)) {
-        found = true;
-        break;
-      }
+
+  const matchFrom = (current: ParsedElement, idx: number): boolean => {
+    if (!matchesSingleSelector(current, parts[idx])) return false;
+    if (idx === 0) return true;
+    const parent = current.parentId ? elMap.get(current.parentId) : undefined;
+    if (!parent) return false;
+    const combinator = parts[idx - 1];
+    if (combinator === '>') return matchFrom(parent, idx - 2);
+    if (combinator === '+' || combinator === '~') {
+      const before = parent.childIds.slice(0, parent.childIds.indexOf(current.id));
+      return (combinator === '+' ? before.slice(-1) : before).some((id) => matchFrom(elMap.get(id)!, idx - 2));
     }
-    if (!found) return false;
-  }
-  return true;
+    for (let ancestor: ParsedElement | undefined = parent; ancestor; ) {
+      if (matchFrom(ancestor, idx - 2)) return true;
+      ancestor = ancestor.parentId ? elMap.get(ancestor.parentId) : undefined;
+    }
+    return false;
+  };
+  return matchFrom(el, parts.length - 1);
 }
 
 function computeCascadedProps(
@@ -861,10 +962,9 @@ function computeCascadedProps(
     .sort((a, b) => a.rule.specificity - b.rule.specificity || a.idx - b.idx);
 
   const merged: Record<string, string> = {};
-  for (const { rule } of matched) {
-    Object.assign(merged, rule.declarations);
-  }
-  Object.assign(merged, el.inlineStyle);
+  const layers = [...matched.map(({ rule }) => rule.declarations), el.inlineStyle];
+  for (const layer of layers) Object.assign(merged, layer.normal);
+  for (const layer of layers) Object.assign(merged, layer.important);
 
   if (merged['flex']) {
     const flexTokens = merged['flex'].trim().split(/\s+/);
@@ -883,11 +983,12 @@ function computeCascadedProps(
         merged['flex-basis'] = merged['flex-basis'] ?? '0px';
       }
     } else if (flexTokens.length >= 2) {
-      merged['flex-grow'] = merged['flex-grow'] ?? flexTokens[0];
-      merged['flex-shrink'] = merged['flex-shrink'] ?? flexTokens[1];
-      if (flexTokens[2]) {
-        merged['flex-basis'] = merged['flex-basis'] ?? flexTokens[2];
-      }
+      // <grow> <shrink>? <basis>?: the basis is the token with a unit or keyword, not always the third.
+      const factors = flexTokens.filter((t) => /^\d*\.?\d+$/.test(t));
+      const basis = flexTokens.length === 3 ? flexTokens[2] : flexTokens.find((t) => !factors.includes(t));
+      merged['flex-grow'] = merged['flex-grow'] ?? factors[0] ?? '1';
+      merged['flex-shrink'] = merged['flex-shrink'] ?? factors[1] ?? '1';
+      merged['flex-basis'] = merged['flex-basis'] ?? basis ?? '0px';
     }
   }
 
@@ -1005,10 +1106,17 @@ function parseBorderShorthand(props: Record<string, string>): EdgeInsets {
 function formatSelector(el: ParsedElement): string {
   let out = el.tagName;
   if (el.attrId) {
-    out += `#${el.attrId}`;
+    out += `#${escapeCssIdent(el.attrId)}`;
   }
   if (el.classes.length > 0) {
-    out += `.${el.classes.slice(0, 2).join('.')}`;
+    out += `.${el.classes.slice(0, 2).map(escapeCssIdent).join('.')}`;
   }
   return out;
+}
+
+/** Escapes names such as Tailwind's "md:w-1/2", which are not valid in a selector as they are. */
+function escapeCssIdent(name: string): string {
+  return name
+    .replace(/[^\w\u0080-\uffff-]/g, '\\$&')
+    .replace(/^(-?)(\d)/, (_, dash, digit) => `${dash}\\3${digit} `);
 }

@@ -158,21 +158,22 @@ export function synthesizePatch(
       const removals: string[] = [];
       const additions: Record<string, string> = {};
       const reason = context.trapReason || '';
-      if (reason.includes('transform')) {
-        additions['transform'] = 'none';
-        removals.push('transform');
-      }
-      if (reason.includes('opacity')) {
-        additions['opacity'] = '1';
-        removals.push('opacity');
-      }
-      if (reason.includes('filter')) {
-        additions['filter'] = 'none';
-        removals.push('filter');
-      }
-      if (reason.includes('isolation')) {
-        additions['isolation'] = 'auto';
-        removals.push('isolation');
+      // The reason lists each trigger as "property:value", so reset exactly those properties.
+      const resets: Record<string, string> = {
+        transform: 'none',
+        opacity: '1',
+        filter: 'none',
+        'backdrop-filter': 'none',
+        perspective: 'none',
+        isolation: 'auto',
+        contain: 'none',
+        'will-change': 'auto'
+      };
+      for (const [prop, initial] of Object.entries(resets)) {
+        if (new RegExp(`(?:^|, )${prop}:`).test(reason)) {
+          additions[prop] = initial;
+          removals.push(prop);
+        }
       }
       if (Object.keys(additions).length === 0) {
         additions['z-index'] = '100';

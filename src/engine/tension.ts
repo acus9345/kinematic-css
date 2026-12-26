@@ -4,6 +4,7 @@ import {
   TensionMetrics,
   ForceVector2D
 } from '../types/physics';
+import { isScrollContainer } from './layoutSolver';
 import { synthesizePatch } from './patches';
 
 /**
@@ -176,7 +177,9 @@ export function computeTensionMetrics(
         totalDemandMain + totalGaps - parentContentMain,
         totalSolvedMain + totalGaps - parentContentMain
       );
-      const hasImplicitMinAuto = minMainProp === 'auto' || minMainProp === '';
+      const overflowMain = isRow ? node.style.overflowX : node.style.overflowY;
+      const hasImplicitMinAuto =
+        (minMainProp === 'auto' || minMainProp === '') && !isScrollContainer(overflowMain);
       const isClampedAtIntrinsicMin =
         containerDeficit > 4 &&
         hasImplicitMinAuto &&

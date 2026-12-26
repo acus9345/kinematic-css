@@ -16,9 +16,9 @@ export function generateBrowserProbeScript(serverOrigin = 'http://localhost:4310
 
   function formatSelector(el) {
     let s = el.tagName.toLowerCase();
-    if (el.id) s += '#' + el.id;
+    if (el.id) s += '#' + CSS.escape(el.id);
     if (el.classList && el.classList.length > 0) {
-      s += '.' + Array.from(el.classList).slice(0, 2).join('.');
+      s += '.' + Array.from(el.classList).slice(0, 2).map((c) => CSS.escape(c)).join('.');
     }
     return s;
   }

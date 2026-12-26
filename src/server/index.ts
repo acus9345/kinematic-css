@@ -50,8 +50,7 @@ export function startKinematicServer(
   const server = http.createServer(async (req, res) => {
     const method = req.method || 'GET';
     const rawUrl = req.url || '/';
-    const parsedUrl = new URL(rawUrl, `http://${host}:${requestedPort}`);
-    const pathname = parsedUrl.pathname;
+    const pathname = rawUrl.split(/[?#]/)[0];
 
     // Enable CORS so external apps running on any localhost port can stream to /api/ingest
     res.setHeader('Access-Control-Allow-Origin', '*');
@@ -201,7 +200,7 @@ export function startKinematicServer(
       sendJson(res, 404, { error: `Not found: ${pathname}` });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
-      sendJson(res, 500, { error: msg });
+      sendJson(res, err instanceof SyntaxError ? 400 : 500, { error: msg });
     }
   });
 

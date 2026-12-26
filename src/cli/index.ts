@@ -175,7 +175,9 @@ export async function runCli(argv: string[]): Promise<CliResult> {
       viewportWidth = fixture.viewportWidth;
       viewportHeight = fixture.viewportHeight;
     } else {
-      const positional = args.slice(1).find((a) => !a.startsWith('-'));
+      const positional = args.find(
+        (a, i) => i > 0 && !a.startsWith('-') && i !== viewportIdx + 1
+      );
       if (!positional) {
         return {
           exitCode: 1,
