@@ -1,6 +1,6 @@
 {
   "name": "kinematic-css",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Mechanical CSS & DOM Layout Physics Debugger — models Flex/Grid spring tension, W3C stacking context isolation traps, overflow bleed culprits, and subpixel quantization drift.",
   "keywords": [
     "css",
