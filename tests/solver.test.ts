@@ -146,3 +146,29 @@ describe('CLI and server input', () => {
     }
   });
 });
+
+describe('Server access', () => {
+  it('refuses other websites but lets the probe in from local apps', async () => {
+    const handle = await startKinematicServer({ port: 0 });
+    const port = handle.port;
+    const ask = (method: string, path: string, headers: Record<string, string> = {}) =>
+      new Promise<[number | undefined, string | undefined]>((resolve, reject) => {
+        http
+          .request({ host: '127.0.0.1', port, method, path, headers, agent: false }, (res) => {
+            res.resume();
+            res.on('end', () => resolve([res.statusCode, res.headers['access-control-allow-origin']]));
+          })
+          .on('error', reject)
+          .end();
+      });
+    try {
+      assert.deepStrictEqual(await ask('GET', '/api/latest'), [200, undefined]);
+      assert.deepStrictEqual(await ask('GET', '/api/latest', { origin: 'https://evil.example' }), [403, undefined]);
+      assert.deepStrictEqual(await ask('GET', '/api/latest', { host: 'evil.example' }), [403, undefined]);
+      assert.deepStrictEqual(await ask('OPTIONS', '/api/ingest', { origin: 'http://localhost:5173' }), [204, 'http://localhost:5173']);
+      assert.deepStrictEqual(await ask('OPTIONS', '/api/ingest', { origin: 'http://shop.test' }), [204, 'http://shop.test']);
+    } finally {
+      await handle.close();
+    }
+  });
+});

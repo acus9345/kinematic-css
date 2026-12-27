@@ -19,6 +19,36 @@ export interface KinematicServerHandle {
   close: () => Promise<void>;
 }
 
+/** Hosts that only reach this computer: localhost, *.localhost, 127.x.x.x, [::1], and the reserved *.test. */
+const LOCAL_HOST = /^(?:(?:.+\.)?localhost|.+\.test|127(?:\.\d{1,3}){3}|\[::1\])$/i;
+
+/**
+ * Whether the server may answer this request. A website can send requests to a local server, and with
+ * DNS rebinding even under its own host name, so only pages served from this computer (any port) are let in.
+ * Tools such as curl send no Origin. An allowed page gets the CORS header it needs to read the answer.
+ */
+function allowLocalRequest(
+  req: http.IncomingMessage,
+  res: http.ServerResponse,
+  boundHost: string
+): boolean {
+  const host = req.headers.host ?? '';
+  const onLoopback = LOCAL_HOST.test(boundHost) || boundHost === '::1';
+  if (onLoopback && host !== '' && !LOCAL_HOST.test(host.replace(/:\d+$/, ''))) return false;
+  const origin = req.headers.origin;
+  if (origin === undefined) return true;
+  let page: URL;
+  try {
+    page = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (!LOCAL_HOST.test(page.hostname) && page.host !== host) return false;
+  res.setHeader('access-control-allow-origin', origin);
+  res.setHeader('vary', 'Origin');
+  return true;
+}
+
 /**
  * Starts the zero-dependency Node HTTP telemetry server that hosts:
  * - `/`               -> Dense Wireshark/Linear Engineering Workbench UI
@@ -52,8 +82,11 @@ export function startKinematicServer(
     const rawUrl = req.url || '/';
     const pathname = rawUrl.split(/[?#]/)[0];
 
-    // Enable CORS so external apps running on any localhost port can stream to /api/ingest
-    res.setHeader('Access-Control-Allow-Origin', '*');
+    // Apps on any localhost port can stream to /api/ingest; other websites can't use the server.
+    if (!allowLocalRequest(req, res, host)) {
+      sendJson(res, 403, { error: 'Only pages on this computer can use this server' });
+      return;
+    }
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
     res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
 

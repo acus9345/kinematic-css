@@ -67,6 +67,8 @@ When running `npx kinematic-css serve --port 4310`, inject the zero-dependency p
 <script src="http://127.0.0.1:4310/probe.js"></script>
 ```
 
+The app has to be served from this computer (`localhost`, `127.0.0.1`, `*.test`, any port). Requests from other websites are refused.
+
 ## Repository Structure
 
 ```text
